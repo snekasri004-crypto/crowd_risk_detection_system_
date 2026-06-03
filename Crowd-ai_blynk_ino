@@ -1,0 +1,172 @@
+#define BLYNK_TEMPLATE_ID "TMPL3xsPLwAe7"
+#define BLYNK_TEMPLATE_NAME "Crowd Monitoring "
+#define BLYNK_AUTH_TOKEN "YRQcMSzXTnL7lQCEcCvPQt9Js3p0u39j"
+
+#include <ESP8266WiFi.h>
+#include <ESP8266WebServer.h>
+#include <BlynkSimpleEsp8266.h>
+#include <DHT.h>
+
+char ssid[] = "Why";
+char pass[] = "vais99988";
+
+#define DHTPIN D5
+#define DHTTYPE DHT11
+
+#define PIR D2
+#define TRIG D3
+#define ECHO D4
+
+#define RED_LED D6
+#define GREEN_LED D7
+#define BUZZER D8
+
+DHT dht(DHTPIN, DHTTYPE);
+
+BlynkTimer timer;
+ESP8266WebServer server(80);
+
+int personCount = 0;
+bool aiRisk = false;
+
+long duration;
+int distance;
+
+void receiveAI()
+{
+  if(server.hasArg("count"))
+  {
+    personCount = server.arg("count").toInt();
+
+    if(personCount > 1)
+      aiRisk = true;
+    else
+      aiRisk = false;
+
+    Serial.print("AI Persons: ");
+    Serial.println(personCount);
+  }
+
+  server.send(200, "text/plain", "OK");
+}
+
+void sendSensorData()
+{
+  float temperature = dht.readTemperature();
+  float humidity = dht.readHumidity();
+
+  int motion = digitalRead(PIR);
+
+  digitalWrite(TRIG, LOW);
+  delayMicroseconds(2);
+
+  digitalWrite(TRIG, HIGH);
+  delayMicroseconds(10);
+
+  digitalWrite(TRIG, LOW);
+
+  duration = pulseIn(ECHO, HIGH);
+  distance = duration * 0.034 / 2;
+
+  bool sensorRisk = false;
+
+  if(motion == HIGH && distance < 100 && humidity > 50)
+    sensorRisk = true;
+
+  bool finalRisk = sensorRisk && aiRisk;
+
+  if(finalRisk)
+  {
+    digitalWrite(RED_LED, HIGH);
+    digitalWrite(GREEN_LED, LOW);
+    digitalWrite(BUZZER, HIGH);
+
+    Blynk.virtualWrite(V1, 0);
+    Blynk.virtualWrite(V2, 255);
+  }
+  else
+  {
+    digitalWrite(RED_LED, LOW);
+    digitalWrite(GREEN_LED, HIGH);
+    digitalWrite(BUZZER, LOW);
+
+    Blynk.virtualWrite(V1, 255);
+    Blynk.virtualWrite(V2, 0);
+  }
+
+  if(motion == HIGH)
+    Blynk.virtualWrite(V3, "Motion Detected");
+  else
+    Blynk.virtualWrite(V3, "No Motion");
+
+  Blynk.virtualWrite(V0, personCount);
+  Blynk.virtualWrite(V4, temperature);
+  Blynk.virtualWrite(V5, humidity);
+  Blynk.virtualWrite(V6, distance);
+
+  Serial.println("------------");
+  Serial.print("Persons: ");
+  Serial.println(personCount);
+
+  Serial.print("Motion: ");
+  Serial.println(motion ? "Detected" : "No Motion");
+
+  Serial.print("Temperature: ");
+  Serial.println(temperature);
+
+  Serial.print("Humidity: ");
+  Serial.println(humidity);
+
+  Serial.print("Distance: ");
+  Serial.println(distance);
+
+  Serial.print("Risk: ");
+  Serial.println(finalRisk ? "DANGER" : "SAFE");
+
+  Serial.println("------------");
+}
+
+void setup()
+{
+  Serial.begin(115200);
+
+  pinMode(PIR, INPUT);
+  pinMode(TRIG, OUTPUT);
+  pinMode(ECHO, INPUT);
+
+  pinMode(RED_LED, OUTPUT);
+  pinMode(GREEN_LED, OUTPUT);
+  pinMode(BUZZER, OUTPUT);
+
+  dht.begin();
+
+  WiFi.begin(ssid, pass);
+
+  Serial.print("Connecting WiFi");
+
+  while(WiFi.status() != WL_CONNECTED)
+  {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println();
+  Serial.println("WiFi Connected");
+
+  Serial.print("ESP IP Address: ");
+  Serial.println(WiFi.localIP());
+
+  Blynk.begin(BLYNK_AUTH_TOKEN, ssid, pass);
+
+  server.on("/update", receiveAI);
+  server.begin();
+
+  timer.setInterval(1000L, sendSensorData);
+}
+
+void loop()
+{
+  Blynk.run();
+  timer.run();
+  server.handleClient();
+}
